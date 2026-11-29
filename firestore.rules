@@ -150,21 +150,24 @@ service cloud.firestore {
     // one referral event per device; Admin is the only reader/reviewer.
     match /shareReferrals/{deviceId} {
       allow read: if admin();
-      allow create: if signedIn()
-        && request.resource.data.referredDeviceId == deviceId
-        && request.resource.data.referrerCode is string;
-      allow update: if signedIn()
+      allow create: if request.resource.data.referredDeviceId == deviceId
+        && request.resource.data.referrerCode is string
+        && request.resource.data.status in ['visited', 'downloaded'];
+      allow update: if resource.data.referredDeviceId == deviceId
         && resource.data.referrerCode == request.resource.data.referrerCode
-        && request.resource.data.referredDeviceId == deviceId;
+        && request.resource.data.referredDeviceId == deviceId
+        && request.resource.data.status in ['visited', 'downloaded'];
       allow delete: if admin();
     }
 
     match /shareReferralDevices/{deviceId} {
       allow read: if admin();
-      allow create: if signedIn()
-        && request.resource.data.deviceId == deviceId
+      allow create: if request.resource.data.deviceId == deviceId
         && request.resource.data.referrerCode is string;
-      allow update, delete: if admin();
+      allow update: if resource.data.deviceId == deviceId
+        && resource.data.referrerCode == request.resource.data.referrerCode
+        && request.resource.data.deviceId == deviceId;
+      allow delete: if admin();
     }
 
     // Existing device registry: keep app registration possible, but reserve
