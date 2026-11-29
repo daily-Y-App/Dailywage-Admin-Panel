@@ -7,7 +7,8 @@ service cloud.firestore {
     function admin() {
       return signedIn()
         && (request.auth.token.admin == true
-          || request.auth.token.email == 'dailywage172@gmail.com');
+          || request.auth.token.email == 'dailywage172@gmail.com'
+          || request.auth.token.email == 'ya292755@gmail.com');
     }
 
     // The Home app should use Firebase Auth (anonymous or custom-token) before

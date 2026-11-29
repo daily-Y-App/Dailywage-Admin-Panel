@@ -108,11 +108,11 @@
             <h2>🔐 Admin PIN</h2>
             <p>Profile directory ကိုကြည့်ရန် Admin PIN ထည့်ပါ။</p>
             <input id="pinInput" class="pin-input" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">
-            <input id="adminEmail" type="email" placeholder="Firebase Admin Email" autocomplete="username" style="width:100%;margin-top:10px;">
-            <input id="adminPassword" type="password" placeholder="Firebase Password" autocomplete="current-password" style="width:100%;margin-top:8px;">
+            <input id="adminEmail" type="email" placeholder="Google Admin Email" autocomplete="username" value="ya292755@gmail.com" style="width:100%;margin-top:10px;">
+            <button id="googleButton" class="pin-button" type="button" onclick="unlockAdmin()">Google ဖြင့် ဝင်မည်</button>
             <button id="pinButton" class="pin-button" type="button" onclick="unlockAdmin()">ဝင်မည်</button>
             <div id="pinError" class="pin-error"></div>
-            <div class="lock-note">PIN နှင့် Firebase Admin Email/Password နှစ်ခုလုံး လိုအပ်ပါသည်။ Firebase Auth account တွင် <code>admin: true</code> custom claim ရှိမှ payout data ဖတ်/ပြင်နိုင်ပါမည်။</div>
+            <div class="lock-note">PIN နှင့် Google account login လိုအပ်ပါသည်။ Firebase Console တွင် Google Sign-in ကို Enable လုပ်ထားရပါမည်။</div>
         </section>
 
         <section id="adminPanel" hidden>
@@ -195,7 +195,8 @@
         const auth = firebase.auth();
 
         const ADMIN_PIN_HASH = '08f8881ee389cd2dbc13b3adb69030273cc675e1d5dac1d58004e70444fb11e4';
-        const ADMIN_AUTH_EMAIL = 'dailywage172@gmail.com';
+        const ADMIN_AUTH_EMAILS = ['ya292755@gmail.com', 'dailywage172@gmail.com'];
+        const ADMIN_AUTH_EMAIL = ADMIN_AUTH_EMAILS[0];
         let profileUsers = [];
         let referralClaims = [];
         let referralWithdrawals = [];
@@ -292,8 +293,10 @@
         async function unlockAdmin() {
             const input = document.getElementById('pinInput');
             const button = document.getElementById('pinButton');
+            const googleButton = document.getElementById('googleButton');
             const error = document.getElementById('pinError');
             button.disabled = true;
+            if (googleButton) googleButton.disabled = true;
             error.innerText = '';
             try {
                 if ((await hashPin(input.value.trim())) !== ADMIN_PIN_HASH) {
@@ -303,26 +306,23 @@
                 }
                 const emailInput = document.getElementById('adminEmail');
                 if (emailInput && !emailInput.value) emailInput.value = ADMIN_AUTH_EMAIL;
-                const email = String(emailInput.value || '').trim().toLowerCase();
-                const password = String(document.getElementById('adminPassword').value || '');
                 if (!firebaseAdminUser) {
-                    if (!email || !password) {
-                        error.innerText = 'PIN အပြင် Firebase Admin Email နှင့် Password ထည့်ပါ။';
-                        return;
-                    }
                     try {
-                        await auth.signInWithEmailAndPassword(email, password);
+                        const provider = new firebase.auth.GoogleAuthProvider();
+                        provider.setCustomParameters({ prompt: 'select_account' });
+                        await auth.signInWithPopup(provider);
                     } catch (authError) {
                         console.error(authError);
-                        error.innerText = authError.code === 'auth/user-not-found' || authError.code === 'auth/wrong-password'
-                            ? 'Firebase Email သို့မဟုတ် Password မမှန်ပါ။'
-                            : 'Firebase Auth login မအောင်မြင်ပါ။ Firebase Console တွင် Email/Password provider ကို ဖွင့်ထားပါ။';
+                        error.innerText = authError.code === 'auth/popup-closed-by-user'
+                            ? 'Google login ကို ပိတ်လိုက်ပါသည်။ ပြန်နှိပ်ပါ။'
+                            : 'Google Firebase login မအောင်မြင်ပါ။ Authorized domain နှင့် Google provider ကို စစ်ပါ။';
                         return;
                     }
                 }
                 const token = await firebase.auth().currentUser.getIdTokenResult(true);
-                if (token.claims.admin !== true && email !== ADMIN_AUTH_EMAIL) {
-                    error.innerText = `Admin Email သည် ${ADMIN_AUTH_EMAIL} ဖြစ်ရပါမည်၊ သို့မဟုတ် admin custom claim လိုအပ်ပါသည်။`;
+                const email = String(firebase.auth().currentUser.email || '').trim().toLowerCase();
+                if (token.claims.admin !== true && !ADMIN_AUTH_EMAILS.includes(email)) {
+                    error.innerText = `ဒီ Google account (${email || 'မသိရသေးပါ'}) ကို Admin အဖြစ် ခွင့်မပြုထားပါ။`;
                     await auth.signOut();
                     return;
                 }
@@ -335,6 +335,7 @@
                 error.innerText = 'PIN စစ်ဆေးမရပါ။ HTTPS page ဖြင့် ပြန်ဖွင့်ပါ။';
             } finally {
                 button.disabled = false;
+                if (googleButton) googleButton.disabled = false;
             }
         }
 
