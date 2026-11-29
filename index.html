@@ -501,8 +501,35 @@
                 const snapshot = await firestore.collection('shareReferrals').get();
                 shareReferralActivity = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a, b) => String(b.lastSeenAt || b.firstSeenAt || '').localeCompare(String(a.lastSeenAt || a.firstSeenAt || '')));
                 if (!shareReferralActivity.length) { list.innerHTML = '<div class="empty">Share landing activity မရှိသေးပါ။</div>'; return; }
-                list.innerHTML = shareReferralActivity.map(item => `<div class="claim-row"><div class="claim-head"><strong>RC: ${escapeHtml(item.referrerCode || 'မသိရသေးပါ')}</strong><span class="badge ${item.downloadedAt ? 'paid' : 'pending'}">${item.downloadedAt ? 'Downloaded' : 'Visited'}</span></div><div class="claim-meta">Device: ${escapeHtml(item.referredDeviceId || item.id)}<br>ဝင်ရောက်ချိန်: ${escapeHtml(item.firstSeenAt || 'မသိရသေးပါ')} · နောက်ဆုံး: ${escapeHtml(item.lastSeenAt || 'မသိရသေးပါ')}<br>Download: ${escapeHtml(item.downloadedAt || 'မလုပ်ရသေးပါ')}<br>Language: ${escapeHtml(item.language || '')}</div></div>`).join('');
+                list.innerHTML = shareReferralActivity.map(item => `<div class="claim-row"><div class="claim-head"><strong>RC: ${escapeHtml(item.referrerCode || 'မသိရသေးပါ')}</strong><span class="badge ${item.rewardStatus === 'approved' ? 'paid' : item.downloadedAt ? 'paid' : 'pending'}">${item.rewardStatus === 'approved' ? 'Rewarded 20฿' : item.downloadedAt ? 'Downloaded' : 'Visited'}</span></div><div class="claim-meta">Device: ${escapeHtml(item.referredDeviceId || item.id)}<br>ဝင်ရောက်ချိန်: ${escapeHtml(item.firstSeenAt || 'မသိရသေးပါ')} · နောက်ဆုံး: ${escapeHtml(item.lastSeenAt || 'မသိရသေးပါ')}<br>Download: ${escapeHtml(item.downloadedAt || 'မလုပ်ရသေးပါ')}<br>Language: ${escapeHtml(item.language || '')}</div>${item.downloadedAt && item.rewardStatus !== 'approved' ? `<div class="claim-actions"><button type="button" class="approve" data-share-id="${escapeHtml(item.id)}" onclick="approveShareReferral(this.dataset.shareId)">Download စစ်ပြီး ၂၀฿ ထည့်မည်</button></div>` : ''}</div>`).join('');
             } catch (error) { console.warn('Share referral activity read failed:', error); list.innerHTML = '<div class="detail-empty">Share activity ဖတ်မရပါ။ Firestore Rules တွင် admin read ခွင့် စစ်ပါ။</div>'; }
+        }
+
+        async function approveShareReferral(shareId) {
+            const item = shareReferralActivity.find(row => row.id === shareId);
+            if (!item || item.rewardStatus === 'approved' || !item.downloadedAt || !item.referrerCode) return setStatus('ဒီ download reward ကို စစ်ဆေးရန်မတွေ့ပါ။', true);
+            if (!window.confirm(`RC ${item.referrerCode} အတွက် Download ကို စစ်ပြီး ၂၀฿ ထည့်မည်။ ဆက်လုပ်မလား?`)) return;
+            try {
+                const eventRef = firestore.collection('shareReferrals').doc(shareId);
+                const balanceRef = firestore.collection('referralBalances').doc(item.referrerCode);
+                await firestore.runTransaction(async transaction => {
+                    const eventSnapshot = await transaction.get(eventRef);
+                    const balanceSnapshot = await transaction.get(balanceRef);
+                    if (!eventSnapshot.exists || eventSnapshot.data().rewardStatus === 'approved') throw new Error('REWARD_ALREADY_REVIEWED');
+                    const balance = balanceSnapshot.exists ? balanceSnapshot.data() || {} : {};
+                    const earned = Number(balance.earnedTotal || 0);
+                    if (earned + 20 > 100) throw new Error('REWARD_CAP_REACHED');
+                    const now = new Date().toISOString();
+                    transaction.update(eventRef, { rewardStatus: 'approved', rewardAmount: 20, rewardedAt: now, rewardedBy: 'admin-panel' });
+                    transaction.set(balanceRef, { referrerCode: item.referrerCode, availableBalance: firebase.firestore.FieldValue.increment(20), earnedTotal: firebase.firestore.FieldValue.increment(20), shareCount: firebase.firestore.FieldValue.increment(1), updatedAt: now }, { merge: true });
+                    transaction.set(firestore.collection('referralPayouts').doc(`share_${shareId}`), { shareId, referrerCode: item.referrerCode, referredDeviceId: item.referredDeviceId || shareId, amount: 20, status: 'RewardApproved', paidAt: now, source: 'apk-download-referral' });
+                });
+                await loadShareReferralActivity();
+                setStatus(`RC ${item.referrerCode} ၏ လက်ကျန်ထဲသို့ ၂၀฿ ထည့်ပြီးပါပြီ။`);
+            } catch (error) {
+                const message = error.message === 'REWARD_ALREADY_REVIEWED' ? 'ဒီ download reward ကို အခြား admin က စစ်ပြီးပါပြီ။' : error.message === 'REWARD_CAP_REACHED' ? 'ဒီ Referrer ၏ အများဆုံး ၁၀၀฿ ပြည့်ပြီးပါပြီ။' : 'Download reward ထည့်မရပါ။ Firestore Rules/Admin login ကို စစ်ပါ။';
+                setStatus(message, true);
+            }
         }
 
         async function updateReferralClaim(claimId, nextStatus) {
