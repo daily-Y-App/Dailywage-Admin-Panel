@@ -288,7 +288,7 @@
                     <div class="reward-user-head"><strong>${escapeHtml(profile.name || balance.userName || payout.userName || 'အမည်မရှိ')} · ${escapeHtml(code)}</strong><span class="badge ${active ? 'paid' : 'pending'}">${active ? 'အသုံးပြုနေသည်ဖြစ်နိုင်' : 'စစ်ဆေးရန်'}</span></div>
                     <div class="reward-user-stats"><div class="reward-user-stat"><small>Earned total</small><strong>${escapeHtml(balance.earnedTotal || 0)}฿</strong></div><div class="reward-user-stat"><small>Available</small><strong>${escapeHtml(balance.availableBalance || 0)}฿</strong></div><div class="reward-user-stat"><small>Paid out</small><strong>${escapeHtml(balance.paidOutTotal || 0)}฿</strong></div><div class="reward-user-stat"><small>Check-in reward</small><strong>${escapeHtml(balance.checkinRewardTotal || 0)}฿</strong></div><div class="reward-user-stat"><small>Share count</small><strong>${escapeHtml(balance.shareCount || 0)}</strong></div><div class="reward-user-stat"><small>Bonus total</small><strong>${escapeHtml(balance.adminBonusTotal || 0)}฿</strong></div></div>
                     <div class="reward-user-meta">Activity: records ${escapeHtml(usage.recordCount)} · income ${escapeHtml(usage.incomeCount)} · expense ${escapeHtml(usage.expenseCount)} · OT ${escapeHtml(usage.otHours)} hr · app open ${escapeHtml(usage.appOpenCount)} · last active ${escapeHtml(usage.lastActiveAt)}<br>Payout: ${escapeHtml(payout.payoutMethod || 'မရွေးရသေးပါ')} · ${escapeHtml(payout.phoneNumber || 'ဖုန်းမရှိ')} · ${escapeHtml(payout.payoutAccount || 'Account မရှိ')} · status ${escapeHtml(payout.verificationStatus || 'မရှိ')} ${note ? `<br>Admin အသိပေးချက်: <strong>${escapeHtml(note)}</strong>` : ''}</div>
-                    <div class="reward-user-tools"><textarea class="admin-note-input" placeholder="User ကို အသိပေးမည့် Admin မှတ်ချက်">${escapeHtml(note)}</textarea><div class="reward-user-actions"><input class="bonus-input" type="number" min="0" step="1" placeholder="အပိုဆု ฿"><button type="button" class="approve" onclick="saveAdminUserNote(this)">မှတ်ချက်သိမ်းမည်</button><button type="button" class="approve" onclick="addAdminBonus(this)">အပိုဆုထည့်မည်</button><button type="button" class="refresh-button" onclick="editPayoutProfile(this)">Payout ပြင်မည်</button></div></div>
+                    <div class="reward-user-tools"><small style="color:var(--muted);font-size:11px;font-weight:700;">Bonus အကြောင်းအရာ / User ကိုအသိပေးမည့်စာ</small><textarea class="admin-note-input" placeholder="ဥပမာ - DailyWage 7-Day Check-in Bonus ၂၀฿ ပေးခြင်း၊ အပိုဆုအကြောင်း၊ ငွေပေးချေပြီးကြောင်း...">${escapeHtml(note)}</textarea><div class="reward-user-actions"><input class="bonus-input" type="number" min="0" step="1" placeholder="အပိုဆု ฿"><button type="button" class="approve" onclick="saveAdminUserNote(this)">မှတ်ချက်သိမ်းမည်</button><button type="button" class="approve" onclick="addAdminBonus(this)">Note ဖြင့် အပိုဆုထည့်မည်</button><button type="button" class="refresh-button" onclick="editPayoutProfile(this)">Payout ပြင်မည်</button></div></div>
                 </div>`;
             }).join('');
         }
@@ -323,16 +323,17 @@
             const code = row?.dataset.code;
             const amount = Number(row?.querySelector('.bonus-input')?.value || 0);
             if (!code || !Number.isFinite(amount) || amount <= 0) return setStatus('အပိုဆု ပမာဏကို မှန်ကန်စွာထည့်ပါ။', true);
-            if (!window.confirm(`${code} ကို အပိုဆု ${amount}฿ ထည့်မည်။ ဆက်လုပ်မလား?`)) return;
+            const adminNote = row?.querySelector('.admin-note-input')?.value.trim() || 'DailyWage Bonus အပိုဆု ပေးပြီးပါပြီ။';
+            if (!window.confirm(`${code} ကို အပိုဆု ${amount}฿ ထည့်မည်။\nအကြောင်းအရာ: ${adminNote}\nဆက်လုပ်မလား?`)) return;
             try {
                 const now = new Date().toISOString();
                 const balanceRef = firestore.collection('referralBalances').doc(code);
                 const payoutRef = firestore.collection('referralPayouts').doc(`admin_bonus_${code}_${Date.now()}`);
                 await firestore.runTransaction(async transaction => {
-                    transaction.set(balanceRef, { referrerCode: code, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), adminBonusTotal: firebase.firestore.FieldValue.increment(amount), lastBonusAt: now, updatedAt: now }, { merge: true });
-                    transaction.set(payoutRef, { referrerCode: code, amount, status: 'AdminBonus', paidAt: now, paidBy: firebaseAdminUser?.email || 'admin-panel', source: 'admin-manual-bonus' });
+                    transaction.set(balanceRef, { referrerCode: code, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), adminBonusTotal: firebase.firestore.FieldValue.increment(amount), adminNotice: adminNote, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel', lastBonusAt: now, updatedAt: now }, { merge: true });
+                    transaction.set(payoutRef, { referrerCode: code, amount, status: 'AdminBonus', paidAt: now, adminNote, paidBy: firebaseAdminUser?.email || 'admin-panel', source: 'admin-manual-bonus' });
                 });
-                await syncDailyWageUserLedger(code, { kind: 'bonus', amount, paidAt: now, adminNote: 'DailyWage Bonus အပိုဆု ပေးပြီးပါပြီ။', source: 'admin-manual-bonus' });
+                await syncDailyWageUserLedger(code, { kind: 'bonus', amount, paidAt: now, adminNote, source: 'admin-manual-bonus' });
                 await loadRewardUsers();
                 setStatus(`${code} ၏ လက်ကျန်ထဲသို့ အပိုဆု ${amount}฿ ထည့်ပြီးပါပြီ။`);
             } catch (error) { setStatus('အပိုဆုထည့်မရပါ။ Firestore Rules/Auth ကို စစ်ပါ။', true); }
