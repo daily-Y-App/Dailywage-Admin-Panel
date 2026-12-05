@@ -160,6 +160,11 @@
                 <div id="shareReferralList" class="claim-list"><div class="empty">Share activity ရယူနေပါသည်...</div></div>
             </section>
             <section class="card">
+                <div class="admin-toolbar"><h2>📅 7-Day Check-in Rewards</h2><button class="refresh-button" type="button" onclick="loadCheckinClaims()">↻ Refresh</button></div>
+                <div class="notice">Day 1–6 တစ်ရက် ၁฿၊ Day 7 တွင် ၁၄฿ ဖြင့် စုစုပေါင်း ၂၀฿ Check-in claim၊ payout phone/method/account နှင့် device ကို စစ်ပြီးမှ Approve &amp; Pay လုပ်ပါ။</div>
+                <div id="checkinClaimList" class="claim-list"><div class="empty">Check-in claim data ရယူနေပါသည်...</div></div>
+            </section>
+            <section class="card">
                 <div class="admin-toolbar"><h2>💸 Reward Withdrawals</h2><button class="refresh-button" type="button" onclick="loadReferralWithdrawals()">↻ Refresh</button></div>
                 <div class="notice">Withdrawal ကို စစ်ဆေးပြီး ဖုန်းဘေလ်ထည့်ပြီးနောက် `Deduct Balance & Mark Paid` ကိုနှိပ်ပါ။ ထိုအချိန်တွင် User ၏ ဆုငွေလက်ကျန်မှ ပမာဏကို transaction ဖြင့် နုတ်ပါမည်။</div>
                 <div id="withdrawalPendingNotice" class="notice" style="background:#fef3c7;border-color:#fcd34d;color:#92400e;font-weight:800;">🔔 Pending withdrawal notification စစ်ဆေးနေပါသည်...</div>
@@ -202,6 +207,7 @@
         let referralWithdrawals = [];
         let referralAttributions = [];
         let shareReferralActivity = [];
+        let checkinClaims = [];
         let withdrawRequests = [];
         let withdrawRequestsUnsubscribe = null;
         let payoutProfiles = [];
@@ -385,6 +391,7 @@
                 await loadReferralClaims();
                 await loadReferralAttributions();
                 await loadShareReferralActivity();
+                await loadCheckinClaims();
                 await loadReferralWithdrawals();
                 subscribeWithdrawRequests();
                 subscribePayoutProfiles();
@@ -530,6 +537,65 @@
                 const message = error.message === 'REWARD_ALREADY_REVIEWED' ? 'ဒီ download reward ကို အခြား admin က စစ်ပြီးပါပြီ။' : error.message === 'REWARD_CAP_REACHED' ? 'ဒီ Referrer ၏ အများဆုံး ၁၀၀฿ ပြည့်ပြီးပါပြီ။' : 'Download reward ထည့်မရပါ။ Firestore Rules/Admin login ကို စစ်ပါ။';
                 setStatus(message, true);
             }
+        }
+
+        function renderCheckinClaims() {
+            const list = document.getElementById('checkinClaimList');
+            if (!list) return;
+            if (!checkinClaims.length) { list.innerHTML = '<div class="empty">7-Day Check-in claim မရှိသေးပါ။</div>'; return; }
+            list.innerHTML = checkinClaims.map(item => {
+                const payout = item.payoutProfile || {};
+                const status = String(item.status || 'pending').toLowerCase();
+                const canReview = status === 'pending';
+                return `<div class="claim-row ${status === 'rejected' ? 'fraud' : ''}">
+                    <div class="claim-head"><strong>RC: ${escapeHtml(item.referrerCode || 'မသိရသေးပါ')} · Day 7</strong><span class="badge ${claimStatusClass(status)}">${escapeHtml(item.status || 'pending')}</span></div>
+                    <div class="claim-meta">ဆုငွေ: <strong>${escapeHtml(item.amount || 20)}฿</strong> · စုစုပေါင်းရရှိငွေ: <strong>${escapeHtml(item.amount || 20)}฿</strong> · Cycle: ${escapeHtml(item.cycle || 1)}<br>အမည်: <strong>${escapeHtml(payout.userName || 'မထည့်ထားပါ')}</strong><br>Phone: <strong>${escapeHtml(payout.phoneNumber || 'မထည့်ထားပါ')}</strong><br>Method: <strong>${escapeHtml(payout.payoutMethod || 'မရွေးရသေးပါ')}</strong> · Account: <strong>${escapeHtml(payout.payoutAccount || 'မထည့်ရသေးပါ')}</strong><br>Device: ${escapeHtml(item.deviceId || 'မသိရသေးပါ')}<br>ပြီးမြောက်ချိန်: ${escapeHtml(item.completedAt || '')}</div>
+                    ${canReview ? `<div class="claim-actions"><button type="button" class="approve" data-claim-id="${escapeHtml(item.id)}" onclick="approveCheckinClaim(this.dataset.claimId)">၂၀฿ ထည့်ပြီး Approve</button><button type="button" class="reject" data-claim-id="${escapeHtml(item.id)}" onclick="rejectCheckinClaim(this.dataset.claimId)">Reject</button></div>` : ''}
+                </div>`;
+            }).join('');
+        }
+
+        async function loadCheckinClaims() {
+            const list = document.getElementById('checkinClaimList');
+            if (!list) return;
+            try {
+                const snapshot = await firestore.collection('shareCheckinClaims').get();
+                checkinClaims = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a, b) => String(b.completedAt || '').localeCompare(String(a.completedAt || '')));
+                renderCheckinClaims();
+            } catch (error) {
+                console.warn('Check-in claim read failed:', error);
+                list.innerHTML = '<div class="detail-empty">Check-in claim ဖတ်မရပါ။ Firebase Rules/Admin login ကို စစ်ပါ။</div>';
+            }
+        }
+
+        async function approveCheckinClaim(claimId) {
+            const claim = checkinClaims.find(item => item.id === claimId);
+            if (!claim || String(claim.status).toLowerCase() !== 'pending' || !claim.referrerCode) return setStatus('ဒီ Check-in claim ကို စိစစ်ရန်မတွေ့ပါ။', true);
+            if (!window.confirm(`RC ${claim.referrerCode} အတွက် ၇ ရက် Check-in ဆု ၂၀฿ ကို payout info စစ်ပြီး ထည့်မည်။ ဆက်လုပ်မလား?`)) return;
+            try {
+                const claimRef = firestore.collection('shareCheckinClaims').doc(claimId);
+                const balanceRef = firestore.collection('referralBalances').doc(claim.referrerCode);
+                await firestore.runTransaction(async transaction => {
+                    const claimSnapshot = await transaction.get(claimRef);
+                    const balanceSnapshot = await transaction.get(balanceRef);
+                    if (!claimSnapshot.exists || String(claimSnapshot.data()?.status || '').toLowerCase() !== 'pending') throw new Error('CHECKIN_ALREADY_REVIEWED');
+                    const amount = Number(claimSnapshot.data()?.amount || 20);
+                    const now = new Date().toISOString();
+                    transaction.update(claimRef, { status: 'approved_paid', approvedAt: now, approvedBy: 'admin-panel', paidAt: now });
+                    transaction.set(balanceRef, { referrerCode: claim.referrerCode, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), checkinRewardTotal: firebase.firestore.FieldValue.increment(amount), updatedAt: now }, { merge: true });
+                    transaction.set(firestore.collection('referralPayouts').doc(`checkin_${claimId}`), { claimId, referrerCode: claim.referrerCode, phoneNumber: claim.payoutProfile?.phoneNumber || '', payoutMethod: claim.payoutProfile?.payoutMethod || '', payoutAccount: claim.payoutProfile?.payoutAccount || '', amount, status: 'approved_paid', paidAt: now, source: 'share-checkin' });
+                });
+                await loadCheckinClaims();
+                setStatus(`RC ${claim.referrerCode} ၏ Check-in ဆု ${claim.amount || 20}฿ ကို လက်ကျန်ထဲ ထည့်ပြီးပါပြီ။`);
+            } catch (error) { setStatus(error.message === 'CHECKIN_ALREADY_REVIEWED' ? 'ဒီ Check-in claim ကို အခြား admin က စိစစ်ပြီးပါပြီ။' : 'Check-in reward approve မလုပ်နိုင်ပါ။ Rules/Auth ကို စစ်ပါ။', true); }
+        }
+
+        async function rejectCheckinClaim(claimId) {
+            const claim = checkinClaims.find(item => item.id === claimId);
+            if (!claim || String(claim.status).toLowerCase() !== 'pending') return setStatus('ဒီ Check-in claim ကို ပြန်စိစစ်၍မရပါ။', true);
+            if (!window.confirm('ဒီ 7-Day Check-in claim ကို Reject လုပ်မည်။ ဆက်လုပ်မလား?')) return;
+            try { await firestore.collection('shareCheckinClaims').doc(claimId).update({ status: 'rejected', reviewedAt: new Date().toISOString(), reviewedBy: 'admin-panel' }); await loadCheckinClaims(); setStatus('Check-in claim ကို Reject လုပ်ပြီးပါပြီ။'); }
+            catch (error) { setStatus('Check-in claim Reject မလုပ်နိုင်ပါ။ Rules/Auth ကို စစ်ပါ။', true); }
         }
 
         async function updateReferralClaim(claimId, nextStatus) {
