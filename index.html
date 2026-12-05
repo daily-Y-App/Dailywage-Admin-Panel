@@ -330,7 +330,7 @@
                 const balanceRef = firestore.collection('referralBalances').doc(code);
                 const payoutRef = firestore.collection('referralPayouts').doc(`admin_bonus_${code}_${Date.now()}`);
                 await firestore.runTransaction(async transaction => {
-                    transaction.set(balanceRef, { referrerCode: code, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), adminBonusTotal: firebase.firestore.FieldValue.increment(amount), adminNotice: adminNote, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel', lastBonusAt: now, updatedAt: now }, { merge: true });
+                    transaction.set(balanceRef, { referrerCode: code, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), adminBonusTotal: firebase.firestore.FieldValue.increment(amount), dailywageBonusHistory: firebase.firestore.FieldValue.arrayUnion({ id: payoutRef.id, kind: 'bonus', amount, paidAt: now, adminNote, source: 'admin-manual-bonus' }), adminNotice: adminNote, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel', lastBonusAt: now, updatedAt: now }, { merge: true });
                     transaction.set(payoutRef, { referrerCode: code, amount, status: 'AdminBonus', paidAt: now, adminNote, paidBy: firebaseAdminUser?.email || 'admin-panel', source: 'admin-manual-bonus' });
                 });
                 await syncDailyWageUserLedger(code, { kind: 'bonus', amount, paidAt: now, adminNote, source: 'admin-manual-bonus' });
