@@ -238,6 +238,18 @@
             return payoutProfiles.find(item => item.profileCode === code || item.id === code) || null;
         }
 
+        async function syncDailyWageUserLedger(code, entry) {
+            if (!code || !entry || !Number(entry.amount)) return;
+            await db.ref(`users/${code}/profile`).transaction(current => {
+                const profile = current || { code };
+                const oldBalance = Number(profile.dailywageBonusBalance || 0);
+                const delta = entry.kind === 'bonus' ? Number(entry.amount) : -Number(entry.amount);
+                const history = Array.isArray(profile.dailywagePayoutHistory) ? profile.dailywagePayoutHistory.slice(-49) : [];
+                history.push({ ...entry, amount: Number(entry.amount), createdAt: entry.createdAt || new Date().toISOString() });
+                return { ...profile, code: profile.code || code, dailywageBonusBalance: Math.max(0, oldBalance + delta), dailywagePayoutHistory: history, adminNotice: entry.adminNote || profile.adminNotice || '', adminNoticeAt: entry.paidAt || new Date().toISOString() };
+            });
+        }
+
         function usageSummaryFor(entry) {
             const data = entry?.data || {};
             const profile = data.profile || {};
@@ -313,6 +325,7 @@
                     transaction.set(balanceRef, { referrerCode: code, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), adminBonusTotal: firebase.firestore.FieldValue.increment(amount), lastBonusAt: now, updatedAt: now }, { merge: true });
                     transaction.set(payoutRef, { referrerCode: code, amount, status: 'AdminBonus', paidAt: now, paidBy: firebaseAdminUser?.email || 'admin-panel', source: 'admin-manual-bonus' });
                 });
+                await syncDailyWageUserLedger(code, { kind: 'bonus', amount, paidAt: now, adminNote: 'DailyWage Bonus အပိုဆု ပေးပြီးပါပြီ။', source: 'admin-manual-bonus' });
                 await loadRewardUsers();
                 setStatus(`${code} ၏ လက်ကျန်ထဲသို့ အပိုဆု ${amount}฿ ထည့်ပြီးပါပြီ။`);
             } catch (error) { setStatus('အပိုဆုထည့်မရပါ။ Firestore Rules/Auth ကို စစ်ပါ။', true); }
@@ -652,6 +665,7 @@
                     transaction.set(balanceRef, { referrerCode: item.referrerCode, availableBalance: firebase.firestore.FieldValue.increment(20), earnedTotal: firebase.firestore.FieldValue.increment(20), shareCount: firebase.firestore.FieldValue.increment(1), updatedAt: now }, { merge: true });
                     transaction.set(firestore.collection('referralPayouts').doc(`share_${shareId}`), { shareId, referrerCode: item.referrerCode, referredDeviceId: item.referredDeviceId || shareId, amount: 20, status: 'RewardApproved', paidAt: now, source: 'apk-download-referral' });
                 });
+                await syncDailyWageUserLedger(item.referrerCode, { kind: 'bonus', amount: 20, paidAt: new Date().toISOString(), adminNote: 'DailyWage Bonus ၂၀฿ အတည်ပြုပေးပြီးပါပြီ။', source: 'apk-download-referral' });
                 await loadShareReferralActivity();
                 setStatus(`RC ${item.referrerCode} ၏ လက်ကျန်ထဲသို့ ၂၀฿ ထည့်ပြီးပါပြီ။`);
             } catch (error) {
@@ -706,6 +720,7 @@
                     transaction.set(balanceRef, { referrerCode: claim.referrerCode, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), checkinRewardTotal: firebase.firestore.FieldValue.increment(amount), updatedAt: now }, { merge: true });
                     transaction.set(firestore.collection('referralPayouts').doc(`checkin_${claimId}`), { claimId, referrerCode: claim.referrerCode, phoneNumber: claim.payoutProfile?.phoneNumber || '', payoutMethod: claim.payoutProfile?.payoutMethod || '', payoutAccount: claim.payoutProfile?.payoutAccount || '', amount, status: 'approved_paid', paidAt: now, source: 'share-checkin' });
                 });
+                await syncDailyWageUserLedger(claim.referrerCode, { kind: 'bonus', amount: Number(claim.amount || 20), paidAt: new Date().toISOString(), adminNote: 'DailyWage Bonus Check-in ၂၀฿ အတည်ပြုပေးပြီးပါပြီ။', source: 'share-checkin' });
                 await loadCheckinClaims();
                 setStatus(`RC ${claim.referrerCode} ၏ Check-in ဆု ${claim.amount || 20}฿ ကို လက်ကျန်ထဲ ထည့်ပြီးပါပြီ။`);
             } catch (error) { setStatus(error.message === 'CHECKIN_ALREADY_REVIEWED' ? 'ဒီ Check-in claim ကို အခြား admin က စိစစ်ပြီးပါပြီ။' : 'Check-in reward approve မလုပ်နိုင်ပါ။ Rules/Auth ကို စစ်ပါ။', true); }
@@ -740,6 +755,7 @@
                         transaction.set(firestore.collection('referralPayouts').doc(claimId), { claimId, referrerCode: claim.referrerCode, referredCode: claim.referredCode, phoneNumber: claim.phoneNumber, amount: Number(claim.rewardAmount || 0), status: 'RewardApproved', paidAt: now });
                     }
                 });
+                if (nextStatus === 'Paid') await syncDailyWageUserLedger(claim.referrerCode, { kind: 'bonus', amount: Number(claim.rewardAmount || 0), paidAt: new Date().toISOString(), adminNote: 'DailyWage Bonus Referral အတည်ပြုပေးပြီးပါပြီ။', source: 'referral-claim' });
                 await loadReferralClaims();
                 setStatus(`Referral claim ကို ${nextStatus} အဖြစ် ပြောင်းပြီးပါပြီ။`);
             } catch (error) { setStatus(error.message === 'CLAIM_ALREADY_REVIEWED' ? 'ဒီ claim ကို အခြား admin က ပြောင်းပြီးပါပြီ။' : 'Claim status ပြောင်းမရပါ။ Firestore Rules ကို စစ်ပါ။', true); }
@@ -791,6 +807,7 @@
                     transaction.set(balanceRef, { availableBalance: firebase.firestore.FieldValue.increment(-amount), paidOutTotal: firebase.firestore.FieldValue.increment(amount), withdrawalHistory: firebase.firestore.FieldValue.arrayUnion({ id: withdrawalId, amount, status: 'Paid', createdAt: withdrawal.createdAt || '', reviewedAt: now, paidAt: now, adminNote }), ...(adminNote ? { adminNotice: adminNote, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel' } : {}), updatedAt: now }, { merge: true });
                     transaction.set(firestore.collection('referralPayouts').doc(`withdrawal_${withdrawalId}`), { withdrawalId, referrerCode: withdrawal.referrerCode, phoneNumber: withdrawal.phoneNumber, amount, status: 'Paid', paidAt: now, adminNote });
                 });
+                await syncDailyWageUserLedger(withdrawal.referrerCode, { kind: 'withdrawal', amount: Number(withdrawal.amount || 0), paidAt: new Date().toISOString(), adminNote, source: 'admin-withdrawal-paid' });
                 await loadReferralWithdrawals();
                 setStatus('ဖုန်းဘေလ်ပေးချေပြီး ဆုငွေလက်ကျန်မှ နုတ်ပြီးပါပြီ။');
             } catch (error) { setStatus(error.message === 'INSUFFICIENT_BALANCE' ? 'လက်ကျန်မလုံလောက်ပါ။ Claim reward balance ကို စစ်ပါ။' : error.message === 'WITHDRAWAL_ALREADY_REVIEWED' ? 'ဒီ withdrawal ကို အခြား admin က စိစစ်ပြီးပါပြီ။' : 'Withdrawal မလုပ်နိုင်ပါ။ Firestore Rules ကို စစ်ပါ။', true); }
@@ -909,6 +926,7 @@
                     transaction.set(balanceRef, { availableBalance: firebase.firestore.FieldValue.increment(-amount), paidOutTotal: firebase.firestore.FieldValue.increment(amount), withdrawalHistory: firebase.firestore.FieldValue.arrayUnion({ id: requestId, amount, status: 'approved_paid', createdAt: request.createdAtIso || '', reviewedAt: now, paidAt: now, adminNote: request.adminNote || '' }), lastWithdrawRequestId: requestId, lastWithdrawStatus: 'approved_paid', updatedAt: now }, { merge: true });
                     transaction.set(firestore.collection('referralPayouts').doc(`share_request_${requestId}`), { requestId, profileCode: request.profileCode || request.userId, phoneNumber: request.phoneNumber || '', amount, status: 'approved_paid', paidAt: now, source: 'withdraw_requests' });
                 });
+                await syncDailyWageUserLedger(request.profileCode || request.userId, { kind: 'withdrawal', amount: Number(request.amount || 0), paidAt: new Date().toISOString(), adminNote: 'DailyWage ငွေထုတ်ပေးပြီးပါပြီ။', source: 'admin-withdrawal-paid' });
                 setStatus('Share Count request ကို ဖုန်းဘေလ်ပေးချေပြီး Approved/Paid လုပ်ပြီးပါပြီ။');
             } catch (error) { setStatus(error.message === 'INSUFFICIENT_BALANCE' ? 'လက်ကျန်မလုံလောက်ပါ။' : error.message === 'PAYOUT_NOT_VERIFIED' ? 'အရင်ဆုံး Payout Info ကို Verify လုပ်ပါ။' : error.message === 'REQUEST_ALREADY_REVIEWED' ? 'ဒီ request ကို အခြား admin က စိစစ်ပြီးပါပြီ။' : 'Request approve မလုပ်နိုင်ပါ။ Rules/Auth ကို စစ်ပါ။', true); }
         }
