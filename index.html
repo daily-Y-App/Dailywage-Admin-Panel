@@ -159,8 +159,8 @@
                 <div id="deviceList" class="device-list"><div class="empty">Device data ရယူနေပါသည်...</div></div>
             </section>
             <section class="card">
-                <div class="admin-toolbar"><h2>🎁 Referral Claims</h2><button class="refresh-button" type="button" onclick="loadReferralClaims()">↻ Refresh</button></div>
-                <div class="notice">Reward သတ်မှတ်ချက်: Claim တစ်ကြိမ်လျှင် ၂၀฿၊ Referrer တစ်ဦးအတွက် campaign အများဆုံး ၁၀၀฿။ Device/Phone တူညီမှုနှင့် Activity summary ကို စစ်ပြီးမှသာ Paid လုပ်ပါ။</div>
+                <div class="admin-toolbar"><h2>🎁 DailyWage Bonus Claims</h2><button class="refresh-button" type="button" onclick="loadReferralClaims()">↻ Refresh</button></div>
+                <div class="notice">DailyWage Bonus သတ်မှတ်ချက်: Claim တစ်ကြိမ်လျှင် ၂၀฿၊ Referrer တစ်ဦးအတွက် campaign အများဆုံး ၁၀၀฿။ Device/Phone တူညီမှုနှင့် Activity summary ကို စစ်ပြီးမှသာ Paid လုပ်ပါ။</div>
                 <div class="referral-summary"><div class="stat"><small>Pending</small><strong id="pendingClaimCount">0</strong></div><div class="stat"><small>Paid</small><strong id="paidClaimCount">0</strong></div><div class="stat"><small>Fraud flags</small><strong id="fraudClaimCount">0</strong></div></div>
                 <div id="claimList" class="claim-list"><div class="empty">Referral claim data ရယူနေပါသည်...</div></div>
             </section>
@@ -176,7 +176,7 @@
             </section>
             <section class="card">
                 <div class="admin-toolbar"><h2>📅 7-Day Check-in Rewards</h2><button class="refresh-button" type="button" onclick="loadCheckinClaims()">↻ Refresh</button></div>
-                <div class="notice">Day 1–6 တစ်ရက် ၁฿၊ Day 7 တွင် ၁၄฿ ဖြင့် စုစုပေါင်း ၂၀฿ Check-in claim၊ payout phone/method/account နှင့် device ကို စစ်ပြီးမှ Approve &amp; Pay လုပ်ပါ။</div>
+                <div class="notice">DailyWage Bonus Check-in: Day 1–6 တစ်ရက် ၁฿၊ Day 7 တွင် ၁၄฿ ဖြင့် စုစုပေါင်း ၂၀฿ ရရှိပါမည်။ Payout phone/method/account နှင့် device ကို စစ်ပြီးမှ Approve &amp; Pay လုပ်ပါ။</div>
                 <div id="checkinClaimList" class="claim-list"><div class="empty">Check-in claim data ရယူနေပါသည်...</div></div>
             </section>
             <section class="card">
@@ -786,9 +786,9 @@
                     const amount = Number(withdrawal.amount || 0);
                     if (available < amount) throw new Error('INSUFFICIENT_BALANCE');
                     const now = new Date().toISOString();
-                    transaction.update(withdrawalRef, { status: 'Paid', reviewedAt: now, reviewedBy: 'admin-panel', adminNote });
+                    transaction.update(withdrawalRef, { status: 'Paid', reviewedAt: now, reviewedBy: 'admin-panel', paidAt: now, amount, adminNote });
                     transaction.set(firestore.collection('adminNotifications').doc(withdrawalId), { status: 'Resolved', resolution: 'Paid', reviewedAt: now, reviewedBy: 'admin-panel' }, { merge: true });
-                    transaction.set(balanceRef, { availableBalance: firebase.firestore.FieldValue.increment(-amount), paidOutTotal: firebase.firestore.FieldValue.increment(amount), ...(adminNote ? { adminNotice: adminNote, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel' } : {}), updatedAt: now }, { merge: true });
+                    transaction.set(balanceRef, { availableBalance: firebase.firestore.FieldValue.increment(-amount), paidOutTotal: firebase.firestore.FieldValue.increment(amount), withdrawalHistory: firebase.firestore.FieldValue.arrayUnion({ id: withdrawalId, amount, status: 'Paid', createdAt: withdrawal.createdAt || '', reviewedAt: now, paidAt: now, adminNote }), ...(adminNote ? { adminNotice: adminNote, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel' } : {}), updatedAt: now }, { merge: true });
                     transaction.set(firestore.collection('referralPayouts').doc(`withdrawal_${withdrawalId}`), { withdrawalId, referrerCode: withdrawal.referrerCode, phoneNumber: withdrawal.phoneNumber, amount, status: 'Paid', paidAt: now, adminNote });
                 });
                 await loadReferralWithdrawals();
@@ -904,9 +904,9 @@
                     if (Number(balance.availableBalance || 0) < amount) throw new Error('INSUFFICIENT_BALANCE');
                     const now = new Date().toISOString();
                     transaction.update(requestRef, { status: 'approved_paid', reviewedAt: now, reviewedBy: 'admin-panel', paidAt: now });
-                    transaction.set(firestore.collection('referralWithdrawals').doc(requestId), { status: 'Paid', reviewedAt: now, reviewedBy: 'admin-panel', withdrawRequestId: requestId }, { merge: true });
+                    transaction.set(firestore.collection('referralWithdrawals').doc(requestId), { status: 'Paid', reviewedAt: now, paidAt: now, amount, reviewedBy: 'admin-panel', withdrawRequestId: requestId }, { merge: true });
                     transaction.set(firestore.collection('adminNotifications').doc(requestId), { status: 'Resolved', resolution: 'Paid', reviewedAt: now, reviewedBy: 'admin-panel' }, { merge: true });
-                    transaction.set(balanceRef, { availableBalance: firebase.firestore.FieldValue.increment(-amount), paidOutTotal: firebase.firestore.FieldValue.increment(amount), lastWithdrawRequestId: requestId, lastWithdrawStatus: 'approved_paid', updatedAt: now }, { merge: true });
+                    transaction.set(balanceRef, { availableBalance: firebase.firestore.FieldValue.increment(-amount), paidOutTotal: firebase.firestore.FieldValue.increment(amount), withdrawalHistory: firebase.firestore.FieldValue.arrayUnion({ id: requestId, amount, status: 'approved_paid', createdAt: request.createdAtIso || '', reviewedAt: now, paidAt: now, adminNote: request.adminNote || '' }), lastWithdrawRequestId: requestId, lastWithdrawStatus: 'approved_paid', updatedAt: now }, { merge: true });
                     transaction.set(firestore.collection('referralPayouts').doc(`share_request_${requestId}`), { requestId, profileCode: request.profileCode || request.userId, phoneNumber: request.phoneNumber || '', amount, status: 'approved_paid', paidAt: now, source: 'withdraw_requests' });
                 });
                 setStatus('Share Count request ကို ဖုန်းဘေလ်ပေးချေပြီး Approved/Paid လုပ်ပြီးပါပြီ။');
