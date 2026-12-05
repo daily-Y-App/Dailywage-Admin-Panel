@@ -93,7 +93,22 @@
         .badge.pending { background:#fef3c7; color:#92400e; }
         .badge.paid { background:#dcfce7; color:#166534; }
         .badge.rejected { background:#fee2e2; color:#991b1b; }
+        .reward-user-row { padding:14px; border:1px solid #e2e8f0; border-radius:14px; background:#fff; }
+        .reward-user-row + .reward-user-row { margin-top:10px; }
+        .reward-user-head { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
+        .reward-user-head strong { color:var(--primary); }
+        .reward-user-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin-top:10px; }
+        .reward-user-stat { padding:8px; border-radius:9px; background:#f8fafc; border:1px solid #e2e8f0; }
+        .reward-user-stat small { display:block; color:var(--muted); font-size:10px; }
+        .reward-user-stat strong { display:block; margin-top:3px; font-size:15px; color:var(--primary); }
+        .reward-user-meta { margin-top:9px; color:var(--muted); font-size:11px; line-height:1.55; overflow-wrap:anywhere; }
+        .reward-user-tools { display:grid; gap:7px; margin-top:10px; }
+        .reward-user-tools textarea { width:100%; min-height:58px; resize:vertical; border:1px solid #cbd5e1; border-radius:9px; padding:9px; font:inherit; font-size:12px; }
+        .reward-user-actions { display:flex; flex-wrap:wrap; gap:7px; }
+        .reward-user-actions button { min-height:34px; padding:0 10px; font-size:11px; }
+        .bonus-input { width:100px; min-height:34px; padding:7px; font-size:12px; }
         @media (max-width:420px) { .referral-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+        @media (max-width:420px) { .reward-user-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
         @media (max-width:420px) { .search-row { flex-direction:column; } button { min-height:46px; } }
     </style>
 </head>
@@ -181,6 +196,11 @@
                 <div class="notice">User က balance မရှိသေးခင် ကြိုသိမ်းထားသော TrueMoney / WavePay / KPay အချက်အလက်များကို ဤနေရာတွင် စစ်ဆေးပြီး Verify လုပ်ပါ။ Verify မလုပ်မချင်း request ကို Paid မလုပ်နိုင်ပါ။</div>
                 <div id="payoutProfileList" class="claim-list"><div class="empty">Payout profile data ရယူနေပါသည်...</div></div>
             </section>
+            <section class="card">
+                <div class="admin-toolbar"><h2>📊 User Reward &amp; Support Ledger</h2><button class="refresh-button" type="button" onclick="loadRewardUsers()">↻ Refresh</button></div>
+                <div class="notice">User တစ်ဦးချင်းစီ၏ ရရှိပြီးဆု၊ လက်ကျန်၊ Check-in ဆု၊ ထုတ်ပြီးငွေ၊ App အသုံးပြုမှုနှင့် payout info ကို တစ်နေရာတည်းတွင် စစ်နိုင်ပါသည်။ Admin သည် အပိုဆုထည့်ခြင်း၊ မှတ်ချက်ရေးခြင်းနှင့် payout အချက်အလက်ပြင်ခြင်းများကို လုပ်နိုင်ပါသည်။</div>
+                <div id="rewardUserList" class="claim-list"><div class="empty">User reward summary ရယူနေပါသည်...</div></div>
+            </section>
         </section>
     </main>
 
@@ -212,9 +232,109 @@
         let withdrawRequestsUnsubscribe = null;
         let payoutProfiles = [];
         let payoutProfilesUnsubscribe = null;
+        let rewardBalances = [];
 
         function payoutProfileFor(code) {
             return payoutProfiles.find(item => item.profileCode === code || item.id === code) || null;
+        }
+
+        function usageSummaryFor(entry) {
+            const data = entry?.data || {};
+            const profile = data.profile || {};
+            const records = Array.isArray(data.records) ? data.records : Object.values(data.records || {});
+            const income = records.filter(item => item.type === 'income');
+            const expense = records.filter(item => item.type === 'expense');
+            const otHours = income.reduce((sum, item) => sum + Number(item.details?.o || 0), 0);
+            return { recordCount: records.length, incomeCount: income.length, expenseCount: expense.length, otHours, appOpenCount: Number(data.appOpenCount || profile.appOpenCount || 0), lastActiveAt: data.lastUpdate || profile.lastActiveAt || profile.updatedAt || 'မသိရသေးပါ' };
+        }
+
+        function rewardEntryFor(code) {
+            return rewardBalances.find(item => item.id === code || item.referrerCode === code) || {};
+        }
+
+        function renderRewardUsers() {
+            const list = document.getElementById('rewardUserList');
+            if (!list) return;
+            const codes = new Set([...profileUsers.map(item => item.code), ...rewardBalances.map(item => item.id || item.referrerCode), ...payoutProfiles.map(item => item.profileCode || item.id)].filter(Boolean));
+            if (!codes.size) { list.innerHTML = '<div class="empty">User reward data မရှိသေးပါ။</div>'; return; }
+            list.innerHTML = Array.from(codes).sort().map(code => {
+                const entry = profileUsers.find(item => item.code === code);
+                const profile = entry?.data?.profile || {};
+                const balance = rewardEntryFor(code);
+                const payout = payoutProfileFor(code) || {};
+                const usage = usageSummaryFor(entry);
+                const active = usage.recordCount > 0 || usage.appOpenCount > 0;
+                const note = balance.adminNotice || '';
+                return `<div class="reward-user-row" data-code="${escapeHtml(code)}">
+                    <div class="reward-user-head"><strong>${escapeHtml(profile.name || balance.userName || payout.userName || 'အမည်မရှိ')} · ${escapeHtml(code)}</strong><span class="badge ${active ? 'paid' : 'pending'}">${active ? 'အသုံးပြုနေသည်ဖြစ်နိုင်' : 'စစ်ဆေးရန်'}</span></div>
+                    <div class="reward-user-stats"><div class="reward-user-stat"><small>Earned total</small><strong>${escapeHtml(balance.earnedTotal || 0)}฿</strong></div><div class="reward-user-stat"><small>Available</small><strong>${escapeHtml(balance.availableBalance || 0)}฿</strong></div><div class="reward-user-stat"><small>Paid out</small><strong>${escapeHtml(balance.paidOutTotal || 0)}฿</strong></div><div class="reward-user-stat"><small>Check-in reward</small><strong>${escapeHtml(balance.checkinRewardTotal || 0)}฿</strong></div><div class="reward-user-stat"><small>Share count</small><strong>${escapeHtml(balance.shareCount || 0)}</strong></div><div class="reward-user-stat"><small>Bonus total</small><strong>${escapeHtml(balance.adminBonusTotal || 0)}฿</strong></div></div>
+                    <div class="reward-user-meta">Activity: records ${escapeHtml(usage.recordCount)} · income ${escapeHtml(usage.incomeCount)} · expense ${escapeHtml(usage.expenseCount)} · OT ${escapeHtml(usage.otHours)} hr · app open ${escapeHtml(usage.appOpenCount)} · last active ${escapeHtml(usage.lastActiveAt)}<br>Payout: ${escapeHtml(payout.payoutMethod || 'မရွေးရသေးပါ')} · ${escapeHtml(payout.phoneNumber || 'ဖုန်းမရှိ')} · ${escapeHtml(payout.payoutAccount || 'Account မရှိ')} · status ${escapeHtml(payout.verificationStatus || 'မရှိ')} ${note ? `<br>Admin အသိပေးချက်: <strong>${escapeHtml(note)}</strong>` : ''}</div>
+                    <div class="reward-user-tools"><textarea class="admin-note-input" placeholder="User ကို အသိပေးမည့် Admin မှတ်ချက်">${escapeHtml(note)}</textarea><div class="reward-user-actions"><input class="bonus-input" type="number" min="0" step="1" placeholder="အပိုဆု ฿"><button type="button" class="approve" onclick="saveAdminUserNote(this)">မှတ်ချက်သိမ်းမည်</button><button type="button" class="approve" onclick="addAdminBonus(this)">အပိုဆုထည့်မည်</button><button type="button" class="refresh-button" onclick="editPayoutProfile(this)">Payout ပြင်မည်</button></div></div>
+                </div>`;
+            }).join('');
+        }
+
+        async function loadRewardUsers() {
+            const list = document.getElementById('rewardUserList');
+            try {
+                const snapshot = await firestore.collection('referralBalances').get();
+                rewardBalances = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                renderRewardUsers();
+            } catch (error) {
+                console.warn('Reward balance read failed:', error);
+                if (list) list.innerHTML = '<div class="detail-empty">Reward balance ဖတ်မရပါ။ Firebase Admin Rules ကို စစ်ပါ။</div>';
+            }
+        }
+
+        async function saveAdminUserNote(button) {
+            const row = button.closest('.reward-user-row');
+            const code = row?.dataset.code;
+            const note = row?.querySelector('.admin-note-input')?.value.trim() || '';
+            if (!code) return;
+            try {
+                const now = new Date().toISOString();
+                await firestore.collection('referralBalances').doc(code).set({ referrerCode: code, adminNotice: note, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel', updatedAt: now }, { merge: true });
+                await loadRewardUsers();
+                setStatus(`${code} အတွက် User အသိပေးချက်ကို သိမ်းပြီးပါပြီ။`);
+            } catch (error) { setStatus('Admin မှတ်ချက်သိမ်းမရပါ။ Firestore Rules/Auth ကို စစ်ပါ။', true); }
+        }
+
+        async function addAdminBonus(button) {
+            const row = button.closest('.reward-user-row');
+            const code = row?.dataset.code;
+            const amount = Number(row?.querySelector('.bonus-input')?.value || 0);
+            if (!code || !Number.isFinite(amount) || amount <= 0) return setStatus('အပိုဆု ပမာဏကို မှန်ကန်စွာထည့်ပါ။', true);
+            if (!window.confirm(`${code} ကို အပိုဆု ${amount}฿ ထည့်မည်။ ဆက်လုပ်မလား?`)) return;
+            try {
+                const now = new Date().toISOString();
+                const balanceRef = firestore.collection('referralBalances').doc(code);
+                const payoutRef = firestore.collection('referralPayouts').doc(`admin_bonus_${code}_${Date.now()}`);
+                await firestore.runTransaction(async transaction => {
+                    transaction.set(balanceRef, { referrerCode: code, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), adminBonusTotal: firebase.firestore.FieldValue.increment(amount), lastBonusAt: now, updatedAt: now }, { merge: true });
+                    transaction.set(payoutRef, { referrerCode: code, amount, status: 'AdminBonus', paidAt: now, paidBy: firebaseAdminUser?.email || 'admin-panel', source: 'admin-manual-bonus' });
+                });
+                await loadRewardUsers();
+                setStatus(`${code} ၏ လက်ကျန်ထဲသို့ အပိုဆု ${amount}฿ ထည့်ပြီးပါပြီ။`);
+            } catch (error) { setStatus('အပိုဆုထည့်မရပါ။ Firestore Rules/Auth ကို စစ်ပါ။', true); }
+        }
+
+        async function editPayoutProfile(button) {
+            const code = button.closest('.reward-user-row')?.dataset.code;
+            if (!code) return;
+            const current = payoutProfileFor(code) || {};
+            const userName = window.prompt('Payout အမည်', current.userName || '')
+            if (userName === null) return;
+            const phoneNumber = window.prompt('Payout ဖုန်းနံပါတ်', current.phoneNumber || '')
+            if (phoneNumber === null) return;
+            const payoutMethod = window.prompt('နည်းလမ်း (TrueMoney / WavePay / KPay)', current.payoutMethod || '');
+            if (payoutMethod === null || !['TrueMoney', 'WavePay', 'KPay'].includes(payoutMethod)) return setStatus('Payout method မမှန်ပါ။', true);
+            const payoutAccount = window.prompt('Payout Account / ဖုန်း', current.payoutAccount || '');
+            if (payoutAccount === null) return;
+            try {
+                const now = new Date().toISOString();
+                await firestore.collection('referralPayoutProfiles').doc(code).set({ profileCode: code, userName: userName.trim(), phoneNumber: phoneNumber.replace(/\D/g, ''), payoutMethod, payoutAccount: payoutAccount.trim(), verificationStatus: 'verified', adminEditedAt: now, verifiedAt: now, verifiedBy: firebaseAdminUser?.email || 'admin-panel', updatedAtIso: now }, { merge: true });
+                setStatus(`${code} ၏ payout information ကို Admin က ပြင်ပြီး Verified လုပ်ထားပါပြီ။`);
+            } catch (error) { setStatus('Payout information ပြင်မရပါ။ Firestore Rules/Auth ကို စစ်ပါ။', true); }
         }
         let firebaseAdminUser = null;
 
@@ -393,6 +513,7 @@
                 await loadShareReferralActivity();
                 await loadCheckinClaims();
                 await loadReferralWithdrawals();
+                await loadRewardUsers();
                 subscribeWithdrawRequests();
                 subscribePayoutProfiles();
                 setStatus(`Profile data ${profileUsers.length} ယောက် ရှိပါသည်။`);
@@ -652,6 +773,7 @@
             const withdrawal = referralWithdrawals.find(item => item.id === withdrawalId);
             if (!withdrawal || String(withdrawal.status).toLowerCase() !== 'pending') return setStatus('ဒီ withdrawal ကို ပြန်စိစစ်၍မရပါ။', true);
             if (!window.confirm(`${withdrawal.referrerCode} ၏ ${withdrawal.amount}฿ ကို လက်ကျန်မှ နုတ်ပြီး Paid လုပ်မည်။ ဖုန်းဘေလ်ထည့်ပြီးပြီလား?`)) return;
+            const adminNote = window.prompt('User ကို အသိပေးမည့် payment note (optional)', '') || '';
             try {
                 const withdrawalRef = firestore.collection('referralWithdrawals').doc(withdrawalId);
                 const balanceRef = firestore.collection('referralBalances').doc(withdrawal.referrerCode);
@@ -664,10 +786,10 @@
                     const amount = Number(withdrawal.amount || 0);
                     if (available < amount) throw new Error('INSUFFICIENT_BALANCE');
                     const now = new Date().toISOString();
-                    transaction.update(withdrawalRef, { status: 'Paid', reviewedAt: now, reviewedBy: 'admin-panel' });
+                    transaction.update(withdrawalRef, { status: 'Paid', reviewedAt: now, reviewedBy: 'admin-panel', adminNote });
                     transaction.set(firestore.collection('adminNotifications').doc(withdrawalId), { status: 'Resolved', resolution: 'Paid', reviewedAt: now, reviewedBy: 'admin-panel' }, { merge: true });
-                    transaction.set(balanceRef, { availableBalance: firebase.firestore.FieldValue.increment(-amount), paidOutTotal: firebase.firestore.FieldValue.increment(amount), updatedAt: now }, { merge: true });
-                    transaction.set(firestore.collection('referralPayouts').doc(`withdrawal_${withdrawalId}`), { withdrawalId, referrerCode: withdrawal.referrerCode, phoneNumber: withdrawal.phoneNumber, amount, status: 'Paid', paidAt: now });
+                    transaction.set(balanceRef, { availableBalance: firebase.firestore.FieldValue.increment(-amount), paidOutTotal: firebase.firestore.FieldValue.increment(amount), ...(adminNote ? { adminNotice: adminNote, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel' } : {}), updatedAt: now }, { merge: true });
+                    transaction.set(firestore.collection('referralPayouts').doc(`withdrawal_${withdrawalId}`), { withdrawalId, referrerCode: withdrawal.referrerCode, phoneNumber: withdrawal.phoneNumber, amount, status: 'Paid', paidAt: now, adminNote });
                 });
                 await loadReferralWithdrawals();
                 setStatus('ဖုန်းဘေလ်ပေးချေပြီး ဆုငွေလက်ကျန်မှ နုတ်ပြီးပါပြီ။');
@@ -738,6 +860,7 @@
                 payoutProfiles = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a, b) => String(b.updatedAtIso || '').localeCompare(String(a.updatedAtIso || '')));
                 renderPayoutProfiles();
                 renderWithdrawRequests();
+                renderRewardUsers();
             }, error => {
                 console.warn('Payout profile onSnapshot failed:', error);
                 list.innerHTML = '<div class="detail-empty">Payout profile ဖတ်မရပါ။ Firebase Auth/admin rules ကို စစ်ပါ။</div>';
