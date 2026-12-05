@@ -240,13 +240,20 @@
 
         async function syncDailyWageUserLedger(code, entry) {
             if (!code || !entry || !Number(entry.amount)) return;
-            await db.ref(`users/${code}/profile`).transaction(current => {
+            const result = await db.ref(`users/${code}/profile`).transaction(current => {
                 const profile = current || { code };
                 const oldBalance = Number(profile.dailywageBonusBalance || 0);
                 const delta = entry.kind === 'bonus' ? Number(entry.amount) : -Number(entry.amount);
                 const history = Array.isArray(profile.dailywagePayoutHistory) ? profile.dailywagePayoutHistory.slice(-49) : [];
                 history.push({ ...entry, amount: Number(entry.amount), createdAt: entry.createdAt || new Date().toISOString() });
                 return { ...profile, code: profile.code || code, dailywageBonusBalance: Math.max(0, oldBalance + delta), dailywagePayoutHistory: history, adminNotice: entry.adminNote || profile.adminNotice || '', adminNoticeAt: entry.paidAt || new Date().toISOString() };
+            });
+            const updatedProfile = result?.snapshot?.val() || {};
+            await db.ref(`users/${code}`).update({
+                dailywageBonusBalance: Number(updatedProfile.dailywageBonusBalance || 0),
+                dailywagePayoutHistory: updatedProfile.dailywagePayoutHistory || [],
+                adminNotice: updatedProfile.adminNotice || '',
+                adminNoticeAt: updatedProfile.adminNoticeAt || new Date().toISOString()
             });
         }
 
