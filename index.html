@@ -238,7 +238,7 @@
             return payoutProfiles.find(item => item.profileCode === code || item.id === code) || null;
         }
 
-        async function syncDailyWageUserLedger(code, entry) {
+        async function syncDailyWageUserLedger(code, entry, balanceOverride) {
             if (!code || !entry || !Number(entry.amount)) return;
             const result = await db.ref(`users/${code}/profile`).transaction(current => {
                 const profile = current || { code };
@@ -246,7 +246,8 @@
                 const delta = entry.kind === 'bonus' ? Number(entry.amount) : -Number(entry.amount);
                 const history = Array.isArray(profile.dailywagePayoutHistory) ? profile.dailywagePayoutHistory.slice(-49) : [];
                 history.push({ ...entry, amount: Number(entry.amount), createdAt: entry.createdAt || new Date().toISOString() });
-                return { ...profile, code: profile.code || code, dailywageBonusBalance: Math.max(0, oldBalance + delta), dailywagePayoutHistory: history, adminNotice: entry.adminNote || profile.adminNotice || '', adminNoticeAt: entry.paidAt || new Date().toISOString() };
+                const exactBalance = Number.isFinite(Number(balanceOverride)) ? Number(balanceOverride) : Math.max(0, oldBalance + delta);
+                return { ...profile, code: profile.code || code, dailywageBonusBalance: exactBalance, dailywagePayoutHistory: history, adminNotice: entry.adminNote || profile.adminNotice || '', adminNoticeAt: entry.paidAt || new Date().toISOString() };
             });
             const updatedProfile = result?.snapshot?.val() || {};
             await db.ref(`users/${code}`).update({
@@ -333,9 +334,17 @@
                     transaction.set(balanceRef, { referrerCode: code, availableBalance: firebase.firestore.FieldValue.increment(amount), earnedTotal: firebase.firestore.FieldValue.increment(amount), adminBonusTotal: firebase.firestore.FieldValue.increment(amount), dailywageBonusHistory: firebase.firestore.FieldValue.arrayUnion({ id: payoutRef.id, kind: 'bonus', amount, paidAt: now, adminNote, source: 'admin-manual-bonus' }), adminNotice: adminNote, adminNoticeAt: now, adminNoticeBy: firebaseAdminUser?.email || 'admin-panel', lastBonusAt: now, updatedAt: now }, { merge: true });
                     transaction.set(payoutRef, { referrerCode: code, amount, status: 'AdminBonus', paidAt: now, adminNote, paidBy: firebaseAdminUser?.email || 'admin-panel', source: 'admin-manual-bonus' });
                 });
-                await syncDailyWageUserLedger(code, { kind: 'bonus', amount, paidAt: now, adminNote, source: 'admin-manual-bonus' });
+                const savedBalance = await balanceRef.get();
+                const availableBalance = Number(savedBalance.data()?.availableBalance || 0);
+                try {
+                    await syncDailyWageUserLedger(code, { kind: 'bonus', amount, paidAt: now, adminNote, source: 'admin-manual-bonus' }, availableBalance);
+                } catch (syncError) {
+                    console.error('DailyWage RTDB bonus sync failed after Firestore credit:', syncError);
+                    await loadRewardUsers();
+                    return setStatus(`${code} ကို Firestore လက်ကျန် ${availableBalance}฿ ထည့်ပြီးပါပြီ။ DailyWage mirror sync မအောင်မြင်သေးပါ။ Firebase RTDB Rules ကိုစစ်ပါ။`, true);
+                }
                 await loadRewardUsers();
-                setStatus(`${code} ၏ လက်ကျန်ထဲသို့ အပိုဆု ${amount}฿ ထည့်ပြီးပါပြီ။`);
+                setStatus(`${code} ၏ လက်ကျန်ထဲသို့ အပိုဆု ${amount}฿ ထည့်ပြီးပါပြီ။ လက်ကျန်စုစုပေါင်း ${availableBalance}฿ ဖြစ်ပါသည်။`);
             } catch (error) { setStatus('အပိုဆုထည့်မရပါ။ Firestore Rules/Auth ကို စစ်ပါ။', true); }
         }
 
